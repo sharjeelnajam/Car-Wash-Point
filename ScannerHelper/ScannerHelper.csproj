@@ -19,6 +19,13 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- Used to turn the logo picture into black and white dots for the receipt printer -->
+    <PackageReference Include="System.Drawing.Common" Version="8.0.10" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Logo printed at the top of the receipt -->
+    <None Include="..\CarWashApp\wwwroot\img\logo.png" Link="logo.png" CopyToOutputDirectory="PreserveNewest" />
     <!-- Native scanner libraries, copied next to the helper -->
     <None Include="..\CarWashApp\*.dll" Link="%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\CarWashApp\*.ax" Link="%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />

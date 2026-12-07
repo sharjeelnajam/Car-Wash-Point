@@ -83,6 +83,63 @@ app.MapPost("/cash", async (CashRequest req) =>
     }
 });
 
+// Receipt printing: the website sends the receipt contents; the helper sends them straight to the receipt printer.
+app.MapPost("/print", (ReceiptPayload receipt) =>
+{
+    try
+    {
+        var printer = app.Configuration["Print:PrinterName"];
+        if (string.IsNullOrWhiteSpace(printer)) printer = RawPrinter.DefaultPrinterName();
+        if (string.IsNullOrWhiteSpace(printer))
+            return Results.Json(new { ok = false, error = "No printer is set. Set Print:PrinterName in the helper's appsettings.Local.json." });
+
+        // Paper width: read from the printer unless a fixed number is set in settings.
+        var layout = PrinterLayout.Detect(printer, app.Configuration);
+
+        // Logo at the top, sized to the paper (leave Print:LogoFile empty to print without it).
+        byte[]? logo = null;
+        var logoFile = app.Configuration["Print:LogoFile"];
+        if (!string.IsNullOrWhiteSpace(logoFile))
+            logo = ReceiptFormatter.LogoRaster(
+                Path.Combine(AppContext.BaseDirectory, logoFile),
+                PrinterLayout.LogoDots(layout.Columns, app.Configuration));
+
+        var data = ReceiptFormatter.Build(receipt, layout.Columns, logo, app.Configuration.GetValue("Print:FeedLines", 1));
+        if (printer.StartsWith("file:", StringComparison.OrdinalIgnoreCase))
+        {
+            // Diagnostics: "Print:PrinterName": "file:C:\\Temp\\receipt.bin" saves exactly what the printer would get.
+            File.WriteAllBytes(printer[5..], data);
+        }
+        else
+        {
+            RawPrinter.Print(printer, data);
+        }
+        Log($"receipt sent to '{printer}' ({receipt.Lines?.Count ?? 0} lines, {layout.Columns} columns {layout.Source}, logo: {(logo != null)})");
+        return Results.Json(new { ok = true, printer, columns = layout.Columns });
+    }
+    catch (Exception ex)
+    {
+        Log($"print failed: {ex.Message}");
+        return Results.Json(new { ok = false, error = ex.Message });
+    }
+});
+
+// Tells the website the receipt paper width, so the browser print window can use the same size.
+app.MapGet("/printer-info", () =>
+{
+    try
+    {
+        var printer = app.Configuration["Print:PrinterName"];
+        if (string.IsNullOrWhiteSpace(printer)) printer = RawPrinter.DefaultPrinterName();
+        var layout = PrinterLayout.Detect(printer, app.Configuration);
+        return Results.Json(new { ok = true, printer, columns = layout.Columns, paperMm = layout.PaperMm, source = layout.Source });
+    }
+    catch (Exception ex)
+    {
+        return Results.Json(new { ok = false, error = ex.Message });
+    }
+});
+
 app.MapGet("/status", () =>
 {
     lock (gate)

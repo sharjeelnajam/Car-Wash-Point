@@ -1,17 +1,28 @@
+using System.Globalization;
 using QuestPDF.Fluent;
 using QuestPDF.Infrastructure;
 
 namespace CarWashApp.Services
 {
+    /// <summary>One line of the receipt. Kind is: rule, centre, left, pair (left + right) or blank.</summary>
+    public record ReceiptLine(string Kind, string Text = "", string Right = "", bool Bold = false);
+
+    public record ReceiptPayload(List<ReceiptLine> Lines);
+
+    /// <summary>The receipt as plain text plus the numbers of the lines that are printed in bold.</summary>
+    public record PlainReceipt(string Text, List<int> BoldLines);
+
     /// <summary>
-    /// Builds the customer receipt as a narrow, centred, typewriter-style PDF (like a card-terminal slip),
-    /// sized for a receipt printer. Width and business details can be changed in appsettings:
-    ///   "Receipt": { "WidthMm": 80, "Name": "DR. WASH", "AddressLine1": "...", "AddressLine2": "...", "Footer": "THANK YOU!" }
+    /// The customer receipt, laid out like a card-terminal slip: "=" rules, centred headings, amounts written as
+    /// "8.00 GBP", short centred notes and a THANK YOU footer. The layout is described once (BuildLines) and drawn
+    /// both on the receipt printer (by the helper on the shop PC) and in the PDF.
+    /// Optional appsettings:
+    ///   "Receipt": { "WidthMm": 80, "Columns": 48, "Name": "DR. WASH", "AddressLine1": "GLASGOW",
+    ///                "Country": "UNITED KINGDOM", "AddressLine2": "G42 7BH 142 CATHCART ROAD", "Footer": "THANK YOU!" }
     /// </summary>
     public class InvoiceService(IConfiguration configuration)
     {
         private const string FontFamily = "Courier New";
-        private const float FontSize = 9;
         private const float Margin = 8;
 
         public Task<byte[]> GenerateInvoice(InvoiceDto invoiceDto)
@@ -20,22 +31,151 @@ namespace CarWashApp.Services
             return Task.FromResult(CreateDocument(invoiceDto).GeneratePdf());
         }
 
+        /// <summary>The receipt contents for the helper on the shop PC to print directly on the receipt printer.</summary>
+        public ReceiptPayload BuildReceiptData(InvoiceDto invoice) => new(BuildLines(invoice));
+
+        private static string Up(string? s) => (s ?? "").Trim().ToUpperInvariant();
+
+        private static string Money(decimal amount) =>
+            amount.ToString("0.00", CultureInfo.InvariantCulture) + " GBP";
+
+        /// <summary>The receipt, line by line, in the order and spacing of the card-terminal slip.</summary>
+        public List<ReceiptLine> BuildLines(InvoiceDto invoice)
+        {
+            var name = configuration["Receipt:Name"] ?? "DR. WASH";
+            var address1 = configuration["Receipt:AddressLine1"] ?? "GLASGOW";
+            var country = configuration["Receipt:Country"] ?? "UNITED KINGDOM";
+            var address2 = configuration["Receipt:AddressLine2"] ?? "G42 7BH 142 CATHCART ROAD";
+            var footer = configuration["Receipt:Footer"] ?? "THANK YOU!";
+            var when = invoice.InvoiceDate == default ? DateTime.Now : invoice.InvoiceDate;
+
+            var lines = new List<ReceiptLine>
+            {
+                new("rule"),
+                new("centre", Up(name), Bold: true),
+                new("rule"),
+                new("pair", Up(address1), Up(country)),
+                new("left", Up(address2)),
+                new("left", $"INVOICE: {Up(invoice.InvoiceNumber)}"),
+                new("pair", $"DATE: {when:dd/MM/yy}", $"TIME: {when:HH:mm:ss}"),
+                new("blank")
+            };
+
+            if (!string.IsNullOrWhiteSpace(invoice.VehicleType))
+                lines.Add(new("centre", Up(invoice.VehicleType), Bold: true));
+            if (!string.IsNullOrWhiteSpace(invoice.LicensePlate))
+                lines.Add(new("left", $"PLATE: {Up(invoice.LicensePlate)}"));
+            lines.Add(new("blank"));
+
+            lines.Add(new("centre", "SERVICE", Bold: true));
+            foreach (var item in invoice.ServiceItems)
+            {
+                if (item.TotalPrice == 0m)
+                    lines.Add(new("left", "  " + Up(item.Description)));          // included extras: no price
+                else
+                    lines.Add(new("pair", Up(item.Description), Money(item.TotalPrice)));
+            }
+            lines.Add(new("blank"));
+
+            lines.Add(new("centre", "PAYMENT", Bold: true));
+            lines.Add(new("pair", "TOTAL", Money(invoice.TotalAmount), Bold: true));
+            lines.Add(new("left", $"PAID BY: {Up(invoice.PaymentMethod)}"));
+            lines.Add(new("blank"));
+
+            lines.Add(new("centre", "RETAIN RECEIPT", Bold: true));
+            lines.Add(new("blank"));
+            lines.Add(new("centre", "CUSTOMER COPY", Bold: true));
+            lines.Add(new("rule"));
+            lines.Add(new("centre", Up(footer), Bold: true));
+            lines.Add(new("rule"));
+            return lines;
+        }
+
+        /// <summary>
+        /// The receipt as plain monospaced text, "columns" characters wide, for the browser print window.
+        /// Same lines and spacing as the printer slip.
+        /// </summary>
+        public PlainReceipt RenderPlainText(InvoiceDto invoice, int columns)
+        {
+            var sb = new System.Text.StringBuilder();
+            var boldLines = new List<int>();
+            var count = 0;
+            var currentBold = false;
+
+            // Every text line goes through here so we know which output lines are bold.
+            void Add(string text)
+            {
+                sb.AppendLine(text);
+                if (currentBold) boldLines.Add(count);
+                count++;
+            }
+
+            // Cuts text into pieces of at most "width" characters, breaking between words where possible.
+            static List<string> Wrap(string text, int width)
+            {
+                var parts = new List<string>();
+                text = text.TrimEnd();
+                do
+                {
+                    var take = Math.Min(text.Length, width);
+                    if (take < text.Length)
+                    {
+                        var space = text[..take].LastIndexOf(' ');
+                        if (space > 0) take = space;
+                    }
+                    parts.Add(text[..take].TrimEnd());
+                    text = text[take..].TrimStart();
+                } while (text.Length > 0);
+                return parts;
+            }
+
+            foreach (var line in BuildLines(invoice))
+            {
+                currentBold = line.Bold;
+                switch (line.Kind)
+                {
+                    case "rule":
+                        Add(new string('=', columns));
+                        break;
+                    case "blank":
+                        Add("");
+                        break;
+                    case "centre":
+                        foreach (var part in Wrap(line.Text.Trim(), columns))
+                            Add(new string(' ', Math.Max(0, (columns - part.Length) / 2)) + part);
+                        break;
+                    case "pair":
+                    {
+                        var right = line.Right.Trim();
+                        var room = columns - right.Length - 1;
+                        if (room < 8) room = columns - 1;
+                        var parts = Wrap(line.Text.Trim(), room);
+                        Add(parts[0] + new string(' ', Math.Max(1, columns - parts[0].Length - right.Length)) + right);
+                        foreach (var more in parts.Skip(1))
+                            Add("  " + more);
+                        break;
+                    }
+                    default:
+                        foreach (var part in Wrap(line.Text, columns))
+                            Add(part);
+                        break;
+                }
+            }
+
+            return new PlainReceipt(sb.ToString(), boldLines);
+        }
+
         public IDocument CreateDocument(InvoiceDto invoice)
         {
             var widthMm = configuration.GetValue("Receipt:WidthMm", 80);
+            var columns = configuration.GetValue("Receipt:Columns", 48);
             var widthPt = widthMm * 72f / 25.4f;
 
-            // Courier characters are 0.6 of the font size wide, so this is how many fit on one line.
-            var lineChars = (int)Math.Floor((widthPt - 2 * Margin) / (FontSize * 0.6f));
-            var heavyRule = new string('=', lineChars);
-            var lightRule = new string('-', lineChars);
-
-            var name = configuration["Receipt:Name"] ?? "DR. WASH";
-            var address1 = configuration["Receipt:AddressLine1"] ?? "GLASGOW";
-            var address2 = configuration["Receipt:AddressLine2"] ?? "G42 7BH 142 CATHCART ROAD";
-            var footer = configuration["Receipt:Footer"] ?? "THANK YOU!";
-
-            var when = invoice.InvoiceDate == default ? DateTime.Now : invoice.InvoiceDate;
+            // Pick the font size so exactly "columns" characters fit across the page (Courier is 0.6 of its size wide).
+            // (A little smaller than the exact fit so a full line of "=" never wraps.)
+            var fontSize = (widthPt - 2 * Margin) / (columns * 0.6f) * 0.97f;
+            var lineHeight = fontSize * 1.25f;
+            var lines = BuildLines(invoice);
 
             return Document.Create(container =>
             {
@@ -43,64 +183,36 @@ namespace CarWashApp.Services
                 {
                     page.ContinuousSize(widthPt);
                     page.Margin(Margin);
-                    page.DefaultTextStyle(x => x.FontFamily(FontFamily).FontSize(FontSize));
+                    page.DefaultTextStyle(x => x.FontFamily(FontFamily).FontSize(fontSize));
 
                     page.Content().Column(col =>
                     {
-                        void Centre(string text, bool bold = false) =>
-                            col.Item().AlignCenter().Text(t => { var s = t.Span(text); if (bold) s.Bold(); });
-
-                        void Pair(string left, string right, bool bold = false) =>
-                            col.Item().Row(row =>
-                            {
-                                row.RelativeItem().Text(t => { var s = t.Span(left); if (bold) s.Bold(); });
-                                row.AutoItem().PaddingLeft(6).Text(t => { var s = t.Span(right); if (bold) s.Bold(); });
-                            });
-
-                        void Gap() => col.Item().Height(6);
-
-                        // Header
-                        col.Item().Text(heavyRule);
-                        Centre(name, bold: true);
-                        col.Item().Text(heavyRule);
-
-                        Centre(address1);
-                        Centre(address2);
-                        Gap();
-
-                        Pair($"DATE: {when:dd/MM/yy}", $"TIME: {when:HH:mm:ss}");
-                        col.Item().Text($"INVOICE: {invoice.InvoiceNumber}");
-                        Gap();
-
-                        // Vehicle
-                        if (!string.IsNullOrWhiteSpace(invoice.VehicleType))
-                            col.Item().Text($"VEHICLE: {invoice.VehicleType.ToUpperInvariant()}");
-                        if (!string.IsNullOrWhiteSpace(invoice.LicensePlate))
-                            col.Item().Text($"PLATE: {invoice.LicensePlate.ToUpperInvariant()}");
-                        Gap();
-
-                        // Items
-                        col.Item().Text(lightRule);
-                        foreach (var item in invoice.ServiceItems)
+                        foreach (var line in lines)
                         {
-                            var description = (item.Description ?? "").ToUpperInvariant();
-                            if (item.TotalPrice == 0m)
-                                col.Item().Text($"  {description}");   // included extras: no price
-                            else
-                                Pair(description, item.TotalPrice.ToString("C"));
+                            var bold = line.Bold;
+                            switch (line.Kind)
+                            {
+                                case "rule":
+                                    col.Item().Text(new string('=', columns));
+                                    break;
+                                case "centre":
+                                    col.Item().AlignCenter().Text(t => { var s = t.Span(line.Text); if (bold) s.Bold(); });
+                                    break;
+                                case "pair":
+                                    col.Item().Row(row =>
+                                    {
+                                        row.RelativeItem().Text(t => { var s = t.Span(line.Text); if (bold) s.Bold(); });
+                                        row.AutoItem().PaddingLeft(fontSize * 0.6f).Text(t => { var s = t.Span(line.Right); if (bold) s.Bold(); });
+                                    });
+                                    break;
+                                case "blank":
+                                    col.Item().Height(lineHeight);
+                                    break;
+                                default:
+                                    col.Item().Text(t => { var s = t.Span(line.Text); if (bold) s.Bold(); });
+                                    break;
+                            }
                         }
-                        col.Item().Text(lightRule);
-
-                        // Total and payment
-                        Pair("TOTAL", invoice.TotalAmount.ToString("C"), bold: true);
-                        Gap();
-                        Pair("PAYMENT", (invoice.PaymentMethod ?? "").ToUpperInvariant());
-                        Gap();
-
-                        // Footer
-                        col.Item().Text(heavyRule);
-                        Centre(footer, bold: true);
-                        col.Item().Text(heavyRule);
                     });
                 });
             });

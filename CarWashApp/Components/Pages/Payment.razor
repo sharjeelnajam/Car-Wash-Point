@@ -1331,14 +1331,65 @@
         }
     }
 
+    private sealed record PrintReply(bool Ok, string? Error, string? Printer, bool HelperMissing);
+
     private async Task PrintPdfFromPopup()
     {
+        // First choice: send the receipt straight to the receipt printer through the helper on this PC.
+        try
+        {
+            var reply = await JS.InvokeAsync<PrintReply>("scannerBridge.printReceipt", InvoiceService.BuildReceiptData(invoiceDto));
+            if (reply.Ok)
+            {
+                ToastService.ShowSuccess("Receipt sent to the printer.");
+                return;
+            }
+
+            LogScannerEvent($"Direct receipt printing failed: {reply.Error}");
+            ToastService.ShowWarning($"Direct printing failed: {reply.Error} Opening the print window instead.");
+        }
+        catch (Exception ex)
+        {
+            LogScannerEvent("Direct receipt printing threw an exception.", ex);
+        }
+
+        // Fallback 1: print from the browser on a page that sets its own paper size (width read from the printer).
+        try
+        {
+            var widthMm = Configuration.GetValue("Receipt:WidthMm", 80);
+            var columns = Configuration.GetValue("Receipt:Columns", 48);
+            try
+            {
+                var info = await JS.InvokeAsync<PrinterInfoReply>("scannerBridge.printerInfo");
+                if (info.Ok && info.Columns > 0)
+                {
+                    columns = info.Columns;
+                    if (info.PaperMm is > 0) widthMm = (int)Math.Round(info.PaperMm.Value);
+                }
+            }
+            catch
+            {
+                // The helper is not reachable: use the width from settings.
+            }
+
+            var receipt = InvoiceService.RenderPlainText(invoiceDto, columns);
+            await JS.InvokeVoidAsync("printReceiptText", receipt.Text, widthMm, columns, receipt.BoldLines);
+            return;
+        }
+        catch (Exception ex)
+        {
+            LogScannerEvent("Browser receipt printing failed.", ex);
+        }
+
+        // Fallback 2: print the PDF from the browser.
         if (pdfBytes != null)
         {
             string base64 = Convert.ToBase64String(pdfBytes);
             await JS.InvokeVoidAsync("printPdfHelper", base64);
         }
     }
+
+    private sealed record PrinterInfoReply(bool Ok, string? Printer, double? PaperMm, int Columns, string? Source);
 
     private void ShowInvoiceAfterChangeProblem()
     {
