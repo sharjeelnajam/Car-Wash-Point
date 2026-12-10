@@ -491,8 +491,8 @@
     // No test values here: every field is filled in from the real payment (UpdateInvoiceData).
     InvoiceDto invoiceDto = new()
     {
-        InvoiceNumber = $"INV-{DateTime.Now:yyyy-MM-dd-HHmmss}",
-        InvoiceDate = DateTime.Now,
+        InvoiceNumber = $"INV-{CarWashApp.Services.ShopClock.Now:yyyy-MM-dd-HHmmss}",
+        InvoiceDate = CarWashApp.Services.ShopClock.Now,
         PaymentMethod = ""
     };
 
@@ -642,6 +642,8 @@
                     Amount = carWashCharges,
                     Date = DateTime.UtcNow,
                     Description = splitDescription,
+                    Service = GetServiceName(),
+                    ReceiptImage = LastCapturedImage,
                     PaymentMethod = PaymentMethod.Split
                 });
 
@@ -667,7 +669,7 @@
                 // Payment started successfully
                 ToastService.ShowSuccess(result.Message);
 
-                // Add transaction record
+                // Prepare the sale now; it is only saved once the machine says the money was paid.
                 var description = redemptionType switch
                 {
                     LoyaltyRedemptionType.FreeWash => $"FREE wash for {GetCarInfo()} (redeemed 10 loyalty points)",
@@ -678,15 +680,18 @@
                 var dto = new TransactionDto
                 {
                     Amount = carWashCharges,
-                    Date = DateTime.UtcNow,
                     Description = description,
+                    Service = GetServiceName(),
                     PaymentMethod = selectedPaymentMethod
                 };
-                TransactionService.AddTransaction(dto);
 
                 var completed = await PollCashPaymentUntilTerminalAsync();
                 if (completed)
                 {
+                    // Cancelled, stopped and timed-out payments never get here, so they are not counted as sales.
+                    dto.Date = DateTime.UtcNow;
+                    TransactionService.AddTransaction(dto);
+
                     ToastService.ShowSuccess("Payment completed successfully!");
                     await HandleLoyaltyPoints();
                     UpdateInvoiceData();
@@ -758,10 +763,24 @@
         var deadline = DateTime.UtcNow.AddMinutes(5);
         string? lastLogged = null;
         string? lastToasted = null;
+        var failedChecks = 0;
 
         while (DateTime.UtcNow < deadline)
         {
-            var status = await ApiClient.CheckPaymentStatus();
+            CarWashApp.Responses.Status.StatusResponse? status;
+            try
+            {
+                status = await ApiClient.CheckPaymentStatus();
+                failedChecks = 0;
+            }
+            catch (Exception ex) when (++failedChecks < 15)
+            {
+                // A short network drop must not lose a sale the customer is paying for: keep asking.
+                LogScannerEvent($"Cash status check failed ({failedChecks}); trying again.", ex);
+                await Task.Delay(2000);
+                continue;
+            }
+
             var latestEvent = status?.Events?.LastOrDefault();
 
             if (latestEvent != null)
@@ -916,7 +935,7 @@
             }
 
             // Create invoice file name
-            string invoiceFileName = $"INV-{DateTime.Now:yyyyMMddHHmmss}.png";
+            string invoiceFileName = $"INV-{CarWashApp.Services.ShopClock.Now:yyyyMMddHHmmss}.png";
 
             // Full save path
             string invoicePath = Path.Combine(invoiceFolderPath, invoiceFileName);
@@ -971,7 +990,7 @@
                 LogScannerEvent($"Created invoice directory at '{invoiceFolderPath}'.");
             }
 
-            string invoiceFileName = $"INV-{DateTime.Now:yyyyMMddHHmmss}.png";
+            string invoiceFileName = $"INV-{CarWashApp.Services.ShopClock.Now:yyyyMMddHHmmss}.png";
             string invoicePath = Path.Combine(invoiceFolderPath, invoiceFileName);
             LogScannerEvent($"Invoice image will be saved to '{invoicePath}'.");
 
@@ -1102,6 +1121,7 @@
     private async Task RetryCapture()
     {
         var invoiceFolderPath = InvoicePaths.Resolve(Configuration);
+        var oldImage = LastCapturedImage;
         var file = Path.Combine(invoiceFolderPath, LastCapturedImage);
         try
         {
@@ -1109,7 +1129,9 @@
             {
                 File.Delete(file);
             }
-            await TestCapture();
+            // If the sale was already saved, point it at the new picture.
+            if (await TestCapture() && oldImage != null && LastCapturedImage != null)
+                TransactionService.ReplaceReceiptImage(oldImage, LastCapturedImage);
         }
         catch(Exception e)
         {
@@ -1190,6 +1212,8 @@
                 Amount = carWashCharges,
                 Date = DateTime.UtcNow,
                 Description = description,
+                Service = GetServiceName(),
+                ReceiptImage = LastCapturedImage,
                 PaymentMethod = PaymentMethod.Card
             };
             TransactionService.AddTransaction(dto);
@@ -1554,8 +1578,8 @@
         invoiceDto.PaymentMethod = selectedPaymentMethod == PaymentMethod.Split
             ? $"Split: {splitCashAmount:C} cash + {GetSplitCardAmount():C} card"
             : selectedPaymentMethod.ToString();
-        invoiceDto.InvoiceNumber = $"INV-{DateTime.Now:yyyy-MM-dd-HHmmss}";
-        invoiceDto.InvoiceDate = DateTime.Now;
+        invoiceDto.InvoiceNumber = $"INV-{CarWashApp.Services.ShopClock.Now:yyyy-MM-dd-HHmmss}";
+        invoiceDto.InvoiceDate = CarWashApp.Services.ShopClock.Now;
         
         // Update vehicle information in invoice
         invoiceDto.LicensePlate = selectedCar?.LicensePlate ?? "";
@@ -1642,6 +1666,7 @@
                     Amount = 0.00m, // Free wash
                     Date = DateTime.UtcNow,
                     Description = $"FREE wash for {GetCarInfo()} (redeemed 10 loyalty points)",
+                    Service = GetServiceName(),
                     PaymentMethod = PaymentMethod.Other
                 };
                 TransactionService.AddTransaction(dto);
@@ -1761,6 +1786,10 @@
         Stopped,
         Error
     }
+
+    // The wash package being sold, saved with the sale so the shift report can count each service.
+    private string? GetServiceName() =>
+        string.IsNullOrEmpty(selectedVehicle?.WashPackage) ? null : GetWashPackageName(selectedVehicle.WashPackage);
 
     private string GetCarInfo()
     {

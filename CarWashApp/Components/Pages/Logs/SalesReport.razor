@@ -78,8 +78,8 @@
 @code {
     private record Row(DateTime Local, PaymentMethod Method, decimal Amount, string Description);
 
-    private DateTime from = DateTime.Today;
-    private DateTime to = DateTime.Today.AddDays(1).AddMinutes(-1);
+    private DateTime from = ShopClock.Today;
+    private DateTime to = ShopClock.Today.AddDays(1).AddMinutes(-1);
     private bool loaded;
     private List<Row> rows = new();
 
@@ -92,9 +92,9 @@
 
     private void Load()
     {
-        // Transactions are stored in UTC; the report works in the PC's local time.
+        // Transactions are stored in UTC; the report works in the shop's (UK) time.
         rows = TransactionService.GetAllTransactions()
-            .Select(t => new Row(DateTime.SpecifyKind(t.Date, DateTimeKind.Utc).ToLocalTime(), t.PaymentMethod, t.Amount, t.Description ?? ""))
+            .Select(t => new Row(ShopClock.ToShop(t.Date), t.PaymentMethod, t.Amount, t.Description ?? ""))
             .Where(r => r.Local >= from && r.Local <= to)
             .OrderBy(r => r.Local)
             .ToList();

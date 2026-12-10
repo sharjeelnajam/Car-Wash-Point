@@ -7,6 +7,8 @@ namespace CarWashApp.Models
         public DateTime Date { get; set; }      // Date of transaction
         public PaymentMethod PaymentMethod { get; set; }  // e.g., Cash, Card, etc.
         public string Description { get; set; } // Optional: what the payment is for
+        public string? Service { get; set; }    // Wash package sold, e.g. "Mini Valet" (null on older sales)
+        public string? ReceiptImage { get; set; } // File name of the scanned receipt (card and split sales)
     }
 
     public enum PaymentMethod

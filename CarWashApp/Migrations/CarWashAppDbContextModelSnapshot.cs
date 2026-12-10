@@ -52,6 +52,34 @@ namespace CarWashApp.Migrations
                     b.ToTable("Cars");
                 });
 
+            modelBuilder.Entity("CarWashApp.Models.ShiftReportLog", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<DateTime>("ClaimedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateTime?>("SentAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateTime>("ShiftEndUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateTime>("ShiftStartUtc")
+                        .HasColumnType("datetime2");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ShiftStartUtc")
+                        .IsUnique();
+
+                    b.ToTable("ShiftReports");
+                });
+
             modelBuilder.Entity("CarWashApp.Models.Staff", b =>
                 {
                     b.Property<int>("Id")
@@ -108,6 +136,12 @@ namespace CarWashApp.Migrations
 
                     b.Property<string>("PaymentMethod")
                         .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("ReceiptImage")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("Service")
                         .HasColumnType("nvarchar(max)");
 
                     b.HasKey("Id");

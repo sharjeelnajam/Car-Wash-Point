@@ -71,7 +71,7 @@
                 <td>@s.Username @if (s.Id == AuthService.StaffId) { <span class="badge bg-info">you</span> }</td>
                 <td>@s.Role</td>
                 <td>@(s.IsActive ? "Active" : "Inactive")</td>
-                <td>@s.CreatedAt.ToLocalTime().ToString("dd MMM yyyy")</td>
+                <td>@CarWashApp.Services.ShopClock.ToShop(s.CreatedAt).ToString("dd MMM yyyy")</td>
                 <td class="text-end"><button class="btn btn-sm btn-outline-primary" @onclick="() => Edit(s)">Edit</button></td>
             </tr>
         }

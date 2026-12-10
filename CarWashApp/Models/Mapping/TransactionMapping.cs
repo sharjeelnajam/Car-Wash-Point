@@ -13,7 +13,9 @@ namespace CarWashApp.Models.Mapping
                 Amount = transaction.Amount,
                 Date = transaction.Date,
                 PaymentMethod = transaction.PaymentMethod,
-                Description = transaction.Description
+                Description = transaction.Description,
+                Service = transaction.Service,
+                ReceiptImage = transaction.ReceiptImage
             };
         }
         public static Transaction ToEntity(this TransactionDto transaction)
@@ -25,7 +27,9 @@ namespace CarWashApp.Models.Mapping
                 Amount = transaction.Amount,
                 Date = transaction.Date,
                 PaymentMethod = transaction.PaymentMethod,
-                Description = transaction.Description
+                Description = transaction.Description,
+                Service = transaction.Service,
+                ReceiptImage = transaction.ReceiptImage
             };
         }
     }

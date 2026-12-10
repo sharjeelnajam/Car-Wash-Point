@@ -176,7 +176,7 @@ else
 					FileName = name,
 					FullPath = path,
 					Extension = ext,
-					LastModified = File.GetLastWriteTime(path),
+					LastModified = ShopClock.ToShop(File.GetLastWriteTimeUtc(path)),
 					IsImage = isImage,
 					PublicUrl = $"/invoices/{safe}"
 				});

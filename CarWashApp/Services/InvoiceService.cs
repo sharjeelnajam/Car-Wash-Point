@@ -47,7 +47,7 @@ namespace CarWashApp.Services
             var country = configuration["Receipt:Country"] ?? "UNITED KINGDOM";
             var address2 = configuration["Receipt:AddressLine2"] ?? "G42 7BH 142 CATHCART ROAD";
             var footer = configuration["Receipt:Footer"] ?? "THANK YOU!";
-            var when = invoice.InvoiceDate == default ? DateTime.Now : invoice.InvoiceDate;
+            var when = invoice.InvoiceDate == default ? ShopClock.Now : invoice.InvoiceDate;
 
             var lines = new List<ReceiptLine>
             {

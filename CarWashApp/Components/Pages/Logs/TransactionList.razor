@@ -323,6 +323,39 @@
                 </div>
             </div>
 
+            <!-- Scanned receipt (card and split payments) -->
+            @if (selectedTransaction.PaymentMethod is PaymentMethod.Card or PaymentMethod.Split)
+            {
+                <div class="row mt-4">
+                    <div class="col-12">
+                        <div class="card">
+                            <div class="card-header bg-success text-white">
+                                <h6 class="mb-0"><i class="bi bi-image me-2"></i>Receipt Photo</h6>
+                            </div>
+                            <div class="card-body text-center">
+                                @if (selectedPhoto == null)
+                                {
+                                    <p class="mb-0 text-muted">No receipt photo found for this sale.</p>
+                                }
+                                else
+                                {
+                                    <a href="@selectedPhoto.Url" target="_blank" title="Open full size">
+                                        <img src="@selectedPhoto.Url" alt="Receipt photo" class="img-fluid"
+                                             style="max-height: 500px; border: 1px solid #ddd; border-radius: 8px;" />
+                                    </a>
+                                    @if (selectedPhoto.MatchedByTime)
+                                    {
+                                        <p class="mt-2 mb-0 small text-muted">
+                                            Older sale: this photo was matched by time. Please check the amount on it.
+                                        </p>
+                                    }
+                                }
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            }
+
             <!-- Transaction Description -->
             <div class="row mt-4">
                 <div class="col-12">
@@ -342,6 +375,10 @@
 
 @code {
     [Inject] ITransactionService TransactionService { get; set; }
+    [Inject] IConfiguration Configuration { get; set; }
+
+    private ReceiptPhoto? selectedPhoto;
+    private Dictionary<int, DateTime> savedUtc = new();
     
     private List<TransactionDto> transactions = new();
     private bool isLoading = true;
@@ -361,6 +398,11 @@
             StateHasChanged();
             
             transactions = TransactionService.GetAllTransactions();
+
+            // Stored in UTC; show them in the shop's (UK) time.
+            savedUtc = transactions.ToDictionary(t => t.Id, t => t.Date);
+            foreach (var t in transactions)
+                t.Date = ShopClock.ToShop(t.Date);
         }
         catch (Exception ex)
         {
@@ -382,6 +424,8 @@
     private void ShowTransactionDetails(TransactionDto transaction)
     {
         selectedTransaction = transaction;
+        selectedPhoto = ReceiptPhotos.Find(InvoicePaths.Resolve(Configuration), transaction.ReceiptImage,
+            savedUtc[transaction.Id], transaction.PaymentMethod);
         showTransactionModal = true;
         StateHasChanged();
     }

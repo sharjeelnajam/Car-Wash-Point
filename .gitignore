@@ -1,3 +1,6 @@
 .vs/
 **/bin/
 **/obj/
+
+# Optional server-only mail settings; never commit
+appsettings.Email.json

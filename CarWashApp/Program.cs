@@ -11,6 +11,19 @@ using Microsoft.AspNetCore.StaticFiles;
 
 var builder = WebApplication.CreateBuilder(args);
 
+// Email settings are the "ShiftReport" section of appsettings.json. A server may also have its own
+// appsettings.Email.json, which wins; a typing mistake in that optional file does not stop the website.
+builder.Configuration.AddJsonFile(source =>
+{
+    source.Path = "appsettings.Email.json";
+    source.Optional = true;
+    source.ReloadOnChange = true;
+    source.OnLoadException = context => context.Ignore = true;
+});
+
+// Dates are shown in UK time whatever time zone the server is in.
+ShopClock.Configure(builder.Configuration["ShopTimeZone"]);
+
 
 builder.Services.AddDbContext<CarWashAppDbContext>(options => options.UseSqlServer(builder.Configuration.GetConnectionString("Connection")));
 builder.Services.AddScoped<ICarRepository, CarRepository>();
@@ -21,6 +34,7 @@ builder.Services.AddScoped<IAuthenticationService, AuthenticationService>();
 builder.Services.AddScoped<StaffService>();
 builder.Services.AddScoped(typeof(InvoiceService));
 builder.Services.AddScoped<ScannerService>();
+builder.Services.AddHostedService<CarWashApp.Services.Reports.ShiftReportEmailService>();
 builder.Services.AddBlazoredToast();
 
 

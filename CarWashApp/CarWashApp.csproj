@@ -10,6 +10,7 @@
 
   <ItemGroup>
     <PackageReference Include="Blazored.Toast" Version="4.2.1" />
+    <PackageReference Include="MailKit" Version="5.0.0" />
     <PackageReference Include="Microsoft.EntityFrameworkCore" Version="9.0.8" />
     <PackageReference Include="Microsoft.EntityFrameworkCore.SqlServer" Version="9.0.8" />
     <PackageReference Include="Microsoft.EntityFrameworkCore.Tools" Version="9.0.8">
@@ -64,6 +65,11 @@
 
   <ItemGroup>
     <Folder Include="lib\Scanner\" />
+  </ItemGroup>
+
+  <!-- Local mail password: never part of a publish -->
+  <ItemGroup>
+    <Content Update="appsettings.Email.json" CopyToPublishDirectory="Never" />
   </ItemGroup>
 
 </Project>

@@ -12,6 +12,7 @@ namespace CarWashApp.Services
         List<TransactionDto> GetAllTransactions();
         void AddTransaction(TransactionDto transaction);
         void UpdateTransaction(TransactionDto transaction);
+        void ReplaceReceiptImage(string oldName, string newName);
     }
     public class TransactionService(ITransactionRepository transactionRepository) : ITransactionService
     {
@@ -30,6 +31,16 @@ namespace CarWashApp.Services
         {
             var transactionDto = transactionRepository.GetTransactionById(id);
             return transactionDto?.ToDto();
+        }
+
+        public void ReplaceReceiptImage(string oldName, string newName)
+        {
+            var sale = transactionRepository.GetAllTransactions().FirstOrDefault(t => t.ReceiptImage == oldName);
+            if (sale != null)
+            {
+                sale.ReceiptImage = newName;
+                transactionRepository.UpdateTransaction(sale);
+            }
         }
 
         public void UpdateTransaction(TransactionDto transaction)

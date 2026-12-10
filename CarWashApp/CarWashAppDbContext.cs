@@ -17,9 +17,15 @@ public class CarWashAppDbContext : DbContext
         modelBuilder.Entity<Transaction>()
             .Property(t => t.PaymentMethod)
             .HasConversion<string>();
+
+        // One row per shift whose report email has been dealt with, so none is sent twice.
+        modelBuilder.Entity<ShiftReportLog>()
+            .HasIndex(r => r.ShiftStartUtc)
+            .IsUnique();
     }
 
     public DbSet<Car> Cars { get; set; }
     public DbSet<Transaction> Transactions { get; set; }
     public DbSet<Staff> Staff { get; set; }
+    public DbSet<ShiftReportLog> ShiftReports { get; set; }
 }
