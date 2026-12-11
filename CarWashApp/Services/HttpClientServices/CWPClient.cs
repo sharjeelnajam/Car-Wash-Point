@@ -82,6 +82,13 @@ namespace CarWashApp.Services.HttpClientServices
             PostSessionAsync(new { request = "CloseSession" });
 
         /// <summary>
+        /// Starts the machine's refill mode: cash put in now is stored as change (float), not taken as a payment.
+        /// End it with <see cref="CloseSession"/>.
+        /// </summary>
+        public Task<HttpResponseMessage> StartRefill() =>
+            PostSessionAsync(new { request = "RefillCash" });
+
+        /// <summary>
         /// Safely starts a new payment by closing any existing session first
         /// </summary>
         public async Task<(bool Success, string Message, HttpResponseMessage Response)> StartPaymentSafely(decimal value)

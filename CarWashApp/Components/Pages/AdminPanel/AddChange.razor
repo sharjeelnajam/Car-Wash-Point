@@ -1,0 +1,270 @@
+@page "/admin/add-change"
+@using System.Text.Json
+@using CarWashApp.Services
+@using CarWashApp.Services.HttpClientServices
+@using CarWashApp.Responses.Status
+@implements IAsyncDisposable
+@inject IAuthenticationService AuthService
+@inject CWPClient CashMachine
+@inject NavigationManager Navigation
+
+<PageTitle>Add Change</PageTitle>
+
+@if (!AuthService.IsAdmin)
+{
+    <div class="alert alert-warning">Only an admin can add change to the cash machine.</div>
+    return;
+}
+
+<h3><i class="bi bi-coin me-2"></i>Add Change</h3>
+<p class="text-muted">
+    Put notes and coins into the cash machine as change (float). This money is <strong>not</strong> a sale:
+    it does not appear in the transaction list, the sales report or the shift report email.
+</p>
+
+@if (!string.IsNullOrEmpty(message))
+{
+    <div class="alert @(messageIsError ? "alert-danger" : "alert-success") py-2">@message</div>
+}
+
+<div class="card" style="max-width: 560px;">
+    <div class="card-body">
+        @if (!isRefilling)
+        {
+            <label class="form-label">Amount you plan to add (optional)</label>
+            <div class="input-group mb-3">
+                <span class="input-group-text">£</span>
+                <input type="number" class="form-control" min="0" step="0.01" placeholder="e.g. 100" @bind="plannedAmount" disabled="@isBusy" />
+            </div>
+            <button class="btn btn-success btn-lg w-100" @onclick="StartAsync" disabled="@isBusy">
+                @if (isBusy)
+                {
+                    <span class="spinner-border spinner-border-sm me-2"></span>
+                }
+                Start adding change
+            </button>
+        }
+        else
+        {
+            <p class="mb-1">The cash machine is ready. Put the notes and coins in now.</p>
+            <div class="display-5 fw-bold text-success my-3">@((addedPence / 100m).ToString("C"))</div>
+            <p class="text-muted mb-3">added so far</p>
+
+            @if (plannedAmount is decimal planned && planned > 0)
+            {
+                var left = planned - addedPence / 100m;
+                <div class="alert @(left <= 0 ? "alert-success" : "alert-info") py-2">
+                    @(left <= 0 ? $"Planned amount of {planned:C} reached." : $"{left:C} still to add of {planned:C}.")
+                </div>
+            }
+
+            <button class="btn btn-primary btn-lg w-100" @onclick="FinishAsync" disabled="@isBusy">
+                @if (isBusy)
+                {
+                    <span class="spinner-border spinner-border-sm me-2"></span>
+                }
+                Finish
+            </button>
+        }
+    </div>
+</div>
+
+@code {
+    private decimal? plannedAmount;
+    private bool isRefilling;
+    private bool isBusy;
+    private string? message;
+    private bool messageIsError;
+
+    // Pence put in during this refill.
+    private int addedPence;
+    private int refillPaidInSum;
+    private CancellationTokenSource? polling;
+
+    private async Task StartAsync()
+    {
+        message = null;
+        if (plannedAmount is < 0)
+        {
+            Show("The amount cannot be negative.", true);
+            return;
+        }
+
+        isBusy = true;
+        try
+        {
+            // Close a finished session left open (does nothing while a customer is still paying).
+            try { await CashMachine.CloseSession(); } catch { /* the start request below reports any real problem */ }
+
+            var response = await CashMachine.StartRefill();
+            var (code, data) = await ReadReplyAsync(response);
+            if (!response.IsSuccessStatusCode || code != 0)
+            {
+                Show($"The cash machine did not start refill mode: {Explain(code, data, response)}", true);
+                return;
+            }
+
+            addedPence = 0;
+            refillPaidInSum = 0;
+            isRefilling = true;
+            Record($"started by {AuthService.Username}" + (plannedAmount > 0 ? $", planned {plannedAmount:C}" : ""));
+
+            polling = new CancellationTokenSource();
+            _ = PollAsync(polling.Token);
+        }
+        catch (Exception ex)
+        {
+            Show($"Could not reach the cash machine: {ex.Message}", true);
+        }
+        finally
+        {
+            isBusy = false;
+        }
+    }
+
+    private async Task PollAsync(CancellationToken token)
+    {
+        while (!token.IsCancellationRequested)
+        {
+            try
+            {
+                var status = await CashMachine.CheckPaymentStatus();
+                foreach (var e in status?.Events ?? new List<Event>())
+                {
+                    if (!Enum.TryParse(e.EventType, out EventType type))
+                        continue;
+
+                    if (type == EventType.RefillPaidIn)
+                        refillPaidInSum += e.Value;
+
+                    if (type is EventType.BillOutOfService or EventType.CoinOutOfService or EventType.BillCoinOutOfService)
+                        Show($"Cash machine problem: {type}. {e.ErrorCondition}", true);
+
+                    // The session's own running total is the most reliable figure.
+                    var cashIn = e.Transaction?.CashIn ?? 0;
+                    addedPence = Math.Max(addedPence, Math.Max(cashIn, refillPaidInSum));
+                }
+
+                await InvokeAsync(StateHasChanged);
+            }
+            catch (Exception) when (!token.IsCancellationRequested)
+            {
+                // A short network drop: keep asking.
+            }
+
+            try { await Task.Delay(1000, token); } catch (OperationCanceledException) { }
+        }
+    }
+
+    private async Task FinishAsync()
+    {
+        isBusy = true;
+        try
+        {
+            polling?.Cancel();
+
+            // Pick up any last notes counted just before Finish was pressed.
+            try
+            {
+                var status = await CashMachine.CheckPaymentStatus();
+                foreach (var e in status?.Events ?? new List<Event>())
+                {
+                    if (e.EventType == nameof(EventType.RefillPaidIn))
+                        refillPaidInSum += e.Value;
+                    addedPence = Math.Max(addedPence, Math.Max(e.Transaction?.CashIn ?? 0, refillPaidInSum));
+                }
+            }
+            catch { /* the total shown so far is kept */ }
+
+            var response = await CashMachine.CloseSession();
+            var (code, data) = await ReadReplyAsync(response);
+            if (!response.IsSuccessStatusCode || code != 0)
+            {
+                Show($"The cash machine did not close refill mode: {Explain(code, data, response)}. Press Finish again, or use the back button on the machine's refill screen.", true);
+                polling = new CancellationTokenSource();
+                _ = PollAsync(polling.Token);
+                return;
+            }
+
+            isRefilling = false;
+            var total = addedPence / 100m;
+            Record($"finished by {AuthService.Username}, added {total:C}");
+            Show($"Done. {total:C} added as change. It is not counted as a sale.", false);
+            plannedAmount = null;
+        }
+        catch (Exception ex)
+        {
+            Show($"Could not reach the cash machine: {ex.Message}. Press Finish again.", true);
+        }
+        finally
+        {
+            isBusy = false;
+        }
+    }
+
+    private static async Task<(int? Code, string? Data)> ReadReplyAsync(HttpResponseMessage response)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+            int? code = doc.RootElement.TryGetProperty("responseCode", out var c) && c.TryGetInt32(out var n) ? n : null;
+            string? data = doc.RootElement.TryGetProperty("responseData", out var d) ? d.ToString() : null;
+            return (code, data);
+        }
+        catch
+        {
+            return (null, null);
+        }
+    }
+
+    private static string Explain(int? code, string? data, HttpResponseMessage response) => code switch
+    {
+        10 or 14 => "another session is still open on the machine (a customer may be paying). Try again when it is finished.",
+        11 => "the machine is out of service.",
+        15 => "the machine is in its own admin menu. Close that menu on the machine first.",
+        null => $"no answer ({(int)response.StatusCode}).",
+        _ => $"code {code}{(string.IsNullOrWhiteSpace(data) ? "" : $" ({data})")}."
+    };
+
+    private void Show(string text, bool isError)
+    {
+        message = text;
+        messageIsError = isError;
+        _ = InvokeAsync(StateHasChanged);
+    }
+
+    // Logs\change-added.log in the website folder, so the owner can see when change was put in.
+    private static void Record(string text)
+    {
+        try
+        {
+            var folder = Path.Combine(AppContext.BaseDirectory, "Logs");
+            Directory.CreateDirectory(folder);
+            File.AppendAllText(Path.Combine(folder, "change-added.log"),
+                $"{ShopClock.Now:yyyy-MM-dd HH:mm:ss} | {text}{Environment.NewLine}");
+        }
+        catch
+        {
+            // A logging problem must not stop the refill.
+        }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        polling?.Cancel();
+
+        // Leaving the page part way: close refill mode so the next customer can pay.
+        if (isRefilling)
+        {
+            try
+            {
+                await CashMachine.CloseSession();
+                Record($"closed on leaving the page, added {addedPence / 100m:C}");
+            }
+            catch
+            {
+                // The browser may already be gone; the next payment closes a finished session itself.
+            }
+        }
+    }
+}

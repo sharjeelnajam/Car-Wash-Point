@@ -43,6 +43,13 @@ else
                 <i class="bi bi-file-earmark-text me-1"></i>
                 View Invoices
             </button>
+            @if (AuthService.IsAdmin)
+            {
+                <button class="btn btn-outline-success btn-sm" @onclick="@(() => Navigation.NavigateTo("/admin/add-change"))">
+                    <i class="bi bi-coin me-1"></i>
+                    Add Change
+                </button>
+            }
             <span class="text-muted">
                 <i class="bi bi-person-circle me-1"></i>
                 Welcome, @AuthService.Username
